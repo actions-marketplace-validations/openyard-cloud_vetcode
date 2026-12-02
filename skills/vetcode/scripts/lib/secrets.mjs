@@ -24,7 +24,7 @@ export const SECRET_RULES = [
   { id: "secret-supabase-secret", severity: "critical", title: "Supabase secret key", re: /\bsb_secret_[A-Za-z0-9_-]{20,}/ },
   { id: "secret-google-oauth", severity: "high", title: "Google OAuth client secret", re: /\bGOCSPX-[A-Za-z0-9_-]{28}\b/ },
   { id: "secret-google-api-key", severity: "medium", title: "Google API key", re: /\bAIza[0-9A-Za-z_-]{35}\b/, fix: "Browser keys (Firebase, Maps) are public by design: restrict them to your domains and APIs in Google Cloud. Server keys must be rotated and moved out of the code." },
-  { id: "secret-slack-token", severity: "high", title: "Slack token", re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
+  { id: "secret-slack-token", severity: "high", title: "Slack token", re: /\bxox[abprs]-\d[A-Za-z0-9-]{9,}/ },
   { id: "secret-sendgrid", severity: "high", title: "SendGrid API key", re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/ },
   { id: "secret-discord-bot", severity: "high", title: "Discord bot token", re: /\b[MNO][A-Za-z\d_-]{23,25}\.[\w-]{6}\.[\w-]{27,38}\b/ },
   { id: "secret-telegram-bot", severity: "high", title: "Telegram bot token", re: /\b\d{8,10}:AA[0-9A-Za-z_-]{33}\b/ },
@@ -71,6 +71,22 @@ const neverIssued = (rule, value) => {
   return !!m && githubChecksum(m[1]) !== m[2];
 };
 
+// A value someone typed to look like a token: eight or more letters or digits in a row of the
+// alphabet (ABCDEFGH, 01234567), or one character eight times. Issued tokens are random; the
+// chance of either in one is about one in a billion per position.
+export function madeUp(value) {
+  let run = 1, same = 1;
+  for (let i = 1; i < value.length; i++) {
+    const d = value.charCodeAt(i) - value.charCodeAt(i - 1), alnum = /[A-Za-z0-9]/.test(value[i]);
+    run = d === 1 && alnum ? run + 1 : 1;
+    same = d === 0 && alnum ? same + 1 : 1;
+    if (run >= 8 || same >= 8) return true;
+  }
+  return false;
+}
+// Hosts that cannot exist (RFC 2606): a connection string to one is an example.
+const RESERVED_HOST = /@(?:[\w-]+\.)*(?:example\.(?:com|net|org)|[\w-]+\.(?:example|test|invalid))(?=[:/?'"`\s]|$)/i;
+
 // Where a "secret-looking assignment" is not a secret. These files and names hold words about
 // secrets (labels, column names, test values), which is most of what a real application has.
 // The key says what a field is called or what state it is in, not what its value is.
@@ -111,6 +127,7 @@ export function scanSecrets(file, text, out) {
     for (const r of rules) {
       const m = r.re.exec(line);
       if (!m || (r.unless && r.unless.test(line)) || neverIssued(r, m[0]) || suppressedHere(lines, i, file.rel, r.id)) continue;
+      if (r.id === "secret-db-url" ? RESERVED_HOST.test(m[0]) || madeUp(m[1]) : r.id !== "secret-private-key" && madeUp(m[0])) continue;
       hit = true;
       out.push(finding(r, file.rel, i + 1, line.replace(m[1] ?? m[0], redact(m[1] ?? m[0])), doc ? { confidence: "low" } : (test || /\b\w*(?:FAKE|DUMMY|EXAMPLE|SAMPLE|TEST)\w*\s*(?::[^=\n]*)?=/i.test(line)) && r.id === "secret-private-key" ? { severity: "low", title: "Private key that is a fixture by its place or its name (unless it is used anywhere real)" } : {}));
     }

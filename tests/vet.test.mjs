@@ -65,13 +65,35 @@ test("secrets are found and never printed in full", async () => {
   const dir = project({
     "config.js": `export const token = "${gh}";\nexport const aws = "${aws}";\nconst admin = "${sr}";\n`,
     "key.pem": `${pem}\nMIIE\n`,
-    "db.js": j("const url = 'postgres://app:", "Xk29fh3kd8", "@db.example.com:5432/prod';\n"),
+    "db.js": j("const url = 'postgres://app:", "Xk29fh3kd8", "@db.prod-eu1.acmecorp.net:5432/prod';\n"),
     "settings.py": `STRIPE_SECRET = "${fake("sk_live_", 24)}"\nclient_secret = "q8Z3xV7mN2pL5kR9tW4y"\n`,
   });
   const r = await run(dir);
   for (const id of ["secret-github-token", "secret-aws-key", "secret-private-key", "secret-supabase-service-role", "secret-db-url", "secret-stripe-live", "secret-assignment"]) assert.ok(rules(r).has(id), id);
   const text = JSON.stringify(r);
   assert.ok(!text.includes(gh) && !text.includes(aws) && !text.includes("Xk29fh3kd8") && !text.includes(sr), "a secret leaked into the report");
+});
+
+test("values typed to look like a token are not secrets: alphabet runs, one character repeated, hosts that cannot exist", async () => {
+  const dir = project({
+    "test/redact.test.mjs": [
+      j("'AKIA", "ABCDEFGHIJKLMNOP',"),
+      j("'sk_", "live_0123456789abcdefABCDEF',"),
+      j("'xox", "b-1234567890-abcdefghij',"),
+      j("'glp", "at-abcdefghijklmnopqrst',"),
+      j("'postgres://admin:", "s3cretpw@db.example.com/app',"),
+      j("'mysql://root:", "Hq83kdP2@mysql.staging.test:3306/x',"),
+      j("'AKIA", "XXXXXXXXXXXXXXXX',"),
+      j("'xox", "b-not-a-picture',"),
+      // Random-looking values in a test still count: a real key pasted into a fixture leaks too.
+      j("'AKIA", "Q3RZ7XKW4TBN2MPL',"),
+      j("'xox", "b-2918374650-7364519280-Qk3vR8mZ2pLx9TnW4yHc7Jd5',"),
+    ].join("\n") + "\n",
+  });
+  const r = await run(dir);
+  const found = r.findings.filter(f => f.category === "secrets").map(f => `${f.rule}:${f.line}`);
+  assert.deepEqual(found, ["secret-aws-key:9", "secret-slack-token:10"]);
+  assert.equal(r.findings.find(f => f.rule === "secret-aws-key").confidence, "low");
 });
 
 test("words about secrets are not secrets: tests, translations, names and tokens that were never issued", async () => {
@@ -1276,7 +1298,7 @@ test("fresh-corpus false alarms: placeholders, sanitised bindings, local databas
   const dir = project({
     "docs/database.md": "DATABASE_URL=postgresql://[user]:[password]@[host]:5432/app\nDB_URL='postgresql://dbusername:dbpassword@dbhost/app'\n",
     ".github/workflows/test.yml": "name: t\non: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    env:\n      DATABASE_URL: mysql://root:kimai@127.0.0.1:3306/kimai\n    steps:\n      - run: echo hi\n  build:\n    uses: ./.github/workflows/build.yml\n    secrets: inherit\n  other:\n    uses: some-org/workflows/.github/workflows/build.yml@v1\n    secrets: inherit\n",
-    "config/prod.js": j("module.exports = { db: 'postgres://app:Xk9", "wQ2mZ7vLp@db.internal.example.org:5432/app' };\n"),
+    "config/prod.js": j("module.exports = { db: 'postgres://app:Xk9", "wQ2mZ7vLp@db.internal.acmecorp.org:5432/app' };\n"),
     "src/View.svelte": "<div>{@html DOMPurify.sanitize(marked(text))}</div>\n<p>{@html raw}</p>\n",
     "src/popup.ts": "window.addEventListener('message', onMessage);\nfunction onMessage(event: MessageEvent) {\n  if (event.origin !== window.location.origin) return;\n  use(event.data);\n}\n",
     "src/frame.ts": "window.addEventListener('message', e => use(e.data));\n",

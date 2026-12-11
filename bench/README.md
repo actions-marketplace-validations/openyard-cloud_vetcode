@@ -281,6 +281,16 @@ What changed, in three passes:
 
 Each change has a test in both directions: the ordinary shape is quiet, the same shape with a real target is still reported. The 101 left are what a reviewer should look at: `innerHTML = data`, `v-html`, `|safe`, certificate checks an option turns off, a password hashed with SHA-256.
 
+### Token-shaped values that were typed by hand (0.8.21)
+
+Tests of redaction code and secret scanners are full of strings shaped like provider tokens: `AKIAABCDEFGHIJKLMNOP`, a Stripe live prefix followed by the alphabet, `xoxb-valid-token`, `postgres://admin:s3cret@db.example.com`. Each was reported as a critical or high finding on every pull request that touched the file. Three general rules now drop them:
+
+- a value with eight or more letters or digits in alphabet order (`ABCDEFGH`, `01234567`), or one character eight times, was typed by hand. Issued tokens are random: among one million random values of each shape (AWS, GitHub, Stripe, Slack, GitLab, Twilio, Azure storage), none matched;
+- a database URL whose host cannot exist (RFC 2606: `example.com`, `.example`, `.test`, `.invalid`) is an example;
+- a Slack token starts with digits after `xoxb-` (team and bot ids), so `xoxb-valid-token` is a name.
+
+On the six noise corpora (72 apps, 228,243 files) findings at medium or above went from 829 to 767, all 62 of them secret findings. Every one of the 62 lines was read: all are test values, docs examples or a secret scanner's own configuration (zulip's Slack importer tests, Ghost's `.secretlintrc.json`, forem's scrubber tests). No verdict changed. A random-looking key in a test is still reported, with low confidence.
+
 ### What the code can do (0.8.17)
 
 The abilities listed for each package ("uses the network", "decodes or builds code at runtime"…) count `Buffer.from(x, "base64")` as decoding code only when the bytes are turned into text (`.toString(`). Before, a 1×1 GIF in a test, an image, a hash, an IV or a certificate made an app "decode code at runtime". Two changes were registered before measuring, each to be kept or dropped whole: this one, and not counting a method named `fetch` (`async fetch() {`) as network use.
